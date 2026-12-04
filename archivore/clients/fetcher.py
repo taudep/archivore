@@ -17,6 +17,7 @@ from archivore.clients.http import (
     extract_page_author,
     extract_page_published,
     extract_page_title,
+    page_own_titles,
 )
 from archivore.extract import extract_article
 from archivore.models import CompleteItem
@@ -120,6 +121,12 @@ async def fetch_article(
 
                 page = await resp.text(errors="replace")
                 article = extract_article(page, article_url)
+                # A title that is just the page's own (the browser tab's, sent
+                # by the extension) usually ends in " — Site"; use the
+                # article's cleaned title instead. A typed title is kept.
+                if title and article.title:
+                    if " ".join(title.split()) in page_own_titles(page):
+                        title = article.title
                 title = (
                     title or article.title or extract_page_title(page) or article_url
                 )

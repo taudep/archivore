@@ -108,6 +108,16 @@ def extract_page_published(html_text: str) -> str | None:
 _TITLE_TAG_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)
 
 
+def page_own_titles(html_text: str) -> set[str]:
+    """The titles a page gives itself (``og:title``/``twitter:title`` and
+    ``<title>``), whitespace-collapsed. A browser tab shows ``<title>``."""
+    titles = {extract_og(html_text, "title") or ""}
+    m = _TITLE_TAG_RE.search(html_text)
+    if m:
+        titles.add(html.unescape(m.group(1)))
+    return {" ".join(t.split()) for t in titles} - {""}
+
+
 def extract_page_title(html_text: str) -> str | None:
     """Best-effort title for an arbitrary page: ``og:title``/``twitter:title``
     first (usually free of the "| Site Name" suffix), then ``<title>``."""
