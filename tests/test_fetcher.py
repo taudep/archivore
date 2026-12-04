@@ -85,3 +85,25 @@ def test_permanent_error_without_title_uses_url_and_keeps_note(tmp_path):
     assert result["title"] == "https://a.example/page"
     content = (tmp_path / result["filename"]).read_text()
     assert 'note: "remember"' in content
+
+
+ARTICLE_PAGE = """<html><head><title>Long Read — Some Site</title>
+<meta property="og:title" content="Long Read — Some Site">
+<meta property="og:site_name" content="Some Site">
+<meta name="description" content="A summary line.">
+</head><body><nav><a href="/login">Log in</a> <a href="/pricing">Pricing</a></nav>
+<article><h1>Long Read</h1>
+<p>The first paragraph of a long read, with enough words in it that an
+extractor treats it as the main content of the page rather than chrome.</p>
+<p>A second paragraph keeps going, so the article is clearly the body of
+this page and the menu above is not.</p></article>
+<footer>Terms Privacy</footer></body></html>"""
+
+
+def test_saves_only_the_article_with_its_description(tmp_path):
+    result = _fetch(tmp_path, _FakeResponse(200, ARTICLE_PAGE), _item())
+    assert result["title"] == "Long Read"
+    content = (tmp_path / result["filename"]).read_text()
+    assert "The first paragraph of a long read" in content
+    assert "Log in" not in content and "Privacy" not in content
+    assert 'description: "A summary line."' in content

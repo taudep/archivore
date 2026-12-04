@@ -38,9 +38,7 @@ def _yaml_multiline_str(value: str) -> str:
     """Like ``_yaml_str`` but also escapes line breaks and tabs, for
     free-form user text (a note) that may span several lines."""
     quoted = _yaml_str(value)
-    return (
-        quoted.replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t")
-    )
+    return quoted.replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t")
 
 
 def render_frontmatter(
@@ -53,6 +51,7 @@ def render_frontmatter(
     author: str | None,
     published: str | None,
     note: str | None = None,
+    description: str | None = None,
 ) -> str:
     """Build an Obsidian-clipper-style YAML front matter block.
 
@@ -69,7 +68,8 @@ def render_frontmatter(
     Obsidian clipper convention downstream tools read. Manual saves
     (``archivore save``) are marked with ``via: manual`` plus the exact
     ``visited_at`` timestamp instead. ``note`` is the user's free-text note,
-    written as ``note:`` only when given.
+    written as ``note:`` only when given. ``description`` is the page's own
+    summary (its meta description), empty when the page has none.
     """
     authors = [a.strip() for a in author.split(",") if a.strip()] if author else []
     lines = [
@@ -83,7 +83,9 @@ def render_frontmatter(
     lines += [
         f"published: {published or ''}",
         f"created: {visited_at[:10]}",
-        "description:",
+        f"description: {_yaml_multiline_str(description)}"
+        if description
+        else "description:",
         "tags:",
         "  - clippings",
     ]
@@ -168,6 +170,7 @@ def write_article_file(
     author: str | None = None,
     published: str | None = None,
     note: str | None = None,
+    description: str | None = None,
 ) -> str:
     """Write one article file, with Obsidian-clipper-style YAML front
     matter, and return its filename.
@@ -187,6 +190,7 @@ def write_article_file(
             author,
             published,
             note,
+            description,
         ),
         "",
         f"# {title}",

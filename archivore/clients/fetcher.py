@@ -18,8 +18,9 @@ from archivore.clients.http import (
     extract_page_published,
     extract_page_title,
 )
+from archivore.extract import extract_article
 from archivore.models import CompleteItem
-from archivore.render import html_to_markdown, write_article_file
+from archivore.render import write_article_file
 
 _PERMANENT_ERRORS = {400, 401, 403, 404, 405, 410, 451}
 
@@ -118,8 +119,10 @@ async def fetch_article(
                     )
 
                 page = await resp.text(errors="replace")
-                md_body = html_to_markdown(page)
-                title = title or extract_page_title(page) or article_url
+                article = extract_article(page, article_url)
+                title = (
+                    title or article.title or extract_page_title(page) or article_url
+                )
                 filename = write_article_file(
                     output_dir,
                     item_id,
@@ -127,12 +130,17 @@ async def fetch_article(
                     article_url,
                     comments_url,
                     "",
-                    md_body,
+                    article.markdown,
                     source=source,
                     visited_at=visited_at,
-                    author=extract_page_author(page) or resolved_author,
-                    published=extract_page_published(page) or resolved_published,
+                    author=extract_page_author(page)
+                    or article.author
+                    or resolved_author,
+                    published=extract_page_published(page)
+                    or article.published
+                    or resolved_published,
                     note=user_note,
+                    description=article.description,
                 )
                 state[item_id] = ("✅", "saved")
                 return CompleteItem(
