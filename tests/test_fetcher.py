@@ -107,3 +107,30 @@ def test_saves_only_the_article_with_its_description(tmp_path):
     assert "The first paragraph of a long read" in content
     assert "Log in" not in content and "Privacy" not in content
     assert 'description: "A summary line."' in content
+
+
+SITE_PAGE = ARTICLE_PAGE  # <title> and og:title are "Long Read — Some Site"
+
+
+def test_tab_title_is_replaced_by_the_cleaned_title(tmp_path):
+    # The extension sends the browser tab's title, which is the page's
+    # <title>, site name and all; the article's own title reads better.
+    result = _fetch(
+        tmp_path, _FakeResponse(200, SITE_PAGE), _item(title="Long Read — Some Site")
+    )
+    assert result["title"] == "Long Read"
+    assert result["filename"].endswith("-Long Read.md")
+
+
+def test_tab_title_with_extra_spaces_is_still_recognised(tmp_path):
+    result = _fetch(
+        tmp_path,
+        _FakeResponse(200, SITE_PAGE),
+        _item(title="  Long Read —  Some Site "),
+    )
+    assert result["title"] == "Long Read"
+
+
+def test_a_typed_title_is_kept_even_when_the_page_has_one(tmp_path):
+    result = _fetch(tmp_path, _FakeResponse(200, SITE_PAGE), _item(title="My notes"))
+    assert result["title"] == "My notes"
