@@ -42,6 +42,7 @@ archivore/
   config.py        — XDG-style config (defaults ← ~/.config/archivore/config.yaml ← ./archivore.yaml)
   sources.py       — pure history transforms: per-source extraction, domain dedup
   render.py        — all Markdown output
+  extract.py       — picks the article out of a page (trafilatura), drops menus and footers
   commands/        — snapshot + run (fetch pipeline + logging/notifications) orchestration
   clients/         — browser readers, HN/Reddit/X resolvers, async fetcher
   repository/      — SQLite access (snapshot DB)
@@ -329,6 +330,7 @@ qmd (BM25 + vectors) ──────► semantic search over everything captu
 | `requests`  | Synchronous HTTP (metadata resolution)         |
 | `aiohttp`   | Concurrent async article downloads             |
 | `rich`      | Live TUI progress display                      |
-| `html2text` | HTML → Markdown conversion                     |
+| `trafilatura` | Finds a page's article and its title, description, author and date; writes it as Markdown |
+| `html2text` | HTML → Markdown when no article is found, and for Reddit posts |
 | `pyyaml`    | Config file parsing                            |
 | `lz4`       | Firefox `.jsonlz4` session decoding (optional) |

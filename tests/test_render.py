@@ -359,3 +359,32 @@ def test_write_index_includes_manual_saves(tmp_path):
     assert n == 1
     assert "## Saved manually (1)" in content
     assert "[Saved Page]" in content
+
+
+def test_frontmatter_description():
+    fm = render_frontmatter(
+        "T",
+        "id1",
+        "https://a",
+        "https://a",
+        "manual",
+        "2026-12-04T00:00:00",
+        None,
+        None,
+        description='Say "hi"\nthere',
+    )
+    assert 'description: "Say \\"hi\\"\\nthere"' in fm
+
+
+def test_frontmatter_description_empty_by_default():
+    fm = render_frontmatter(
+        "T",
+        "id1",
+        "https://a",
+        "https://a",
+        "manual",
+        "2026-12-04T00:00:00",
+        None,
+        None,
+    )
+    assert "\ndescription:\n" in fm
