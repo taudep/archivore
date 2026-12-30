@@ -130,6 +130,8 @@ def save(cfg, url, title, note, as_json) -> None:
             console.print(f"[yellow]Note: page not fetched ({result.error})[/yellow]")
     elif result.status == "duplicate":
         console.print(f"[yellow]Duplicate[/yellow] — {result.item_id} already handled")
+        if result.filename:
+            console.print(f"Added discussion link → [cyan]{result.filename}[/cyan]")
     else:
         console.print(f"[red]Failed[/red]: {result.error}")
 

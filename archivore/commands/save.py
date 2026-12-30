@@ -20,13 +20,14 @@ from urllib.parse import urlsplit, urlunsplit
 import aiohttp
 from rich.console import Console
 
-from archivore.clients import fetcher, queue_api
+from archivore.clients import fetcher, hn, queue_api
 from archivore.commands.run import partition_claims
 from archivore.config import Config
-from archivore.models import ClaimItem, CompleteItem
-from archivore.render import MANUAL_SOURCE
+from archivore.models import ClaimItem, CompleteItem, ResolvedItem
+from archivore.render import MANUAL_SOURCE, add_hn_discussion, write_article_file
 
 _TRACKING_PARAMS = {"fbclid", "gclid"}
+_HN_TAB_SUFFIX = "| Hacker News"
 
 
 def _is_tracking_param(segment: str) -> bool:
@@ -76,6 +77,65 @@ def _error_text(e: BaseException) -> str:
     return str(e) or type(e).__name__
 
 
+@dataclass
+class _Target:
+    """What to save for a URL. For a Hacker News thread that's the linked
+    article (or the post's own text), not the comments page."""
+
+    article_url: str
+    comments_url: str
+    title: str | None
+    hn_id: str | None = None
+    self_post: ResolvedItem | None = None
+
+
+def _resolve_target(url: str, title: str | None) -> _Target:
+    """Look up HN threads; every other URL is its own target. A link to a
+    single comment, or a failed lookup, also falls back to the page itself."""
+    page = _Target(article_url=url, comments_url=url, title=title)
+    hn_id = hn.thread_id(url)
+    if hn_id is None:
+        return page
+    try:
+        post = hn.resolve(hn_id)
+    except Exception:
+        return page
+    if post is None:
+        return page
+
+    # The extension sends the thread's tab title; only keep one the user typed.
+    if not title or title.strip().endswith(_HN_TAB_SUFFIX):
+        title = post.title
+    return _Target(
+        article_url=post.article_url,
+        comments_url=hn.thread_url(hn_id),
+        title=title,
+        hn_id=hn_id,
+        self_post=post if post.is_selfpost else None,
+    )
+
+
+def _completion(
+    item_id: str,
+    status: str,
+    error: str | None = None,
+    *,
+    title: str | None = None,
+    filename: str | None = None,
+    article_url: str | None = None,
+    is_selfpost: bool | None = None,
+) -> CompleteItem:
+    return CompleteItem(
+        item_id=item_id,
+        status=status,
+        title=title,
+        is_selfpost=is_selfpost,
+        filename=filename,
+        last_error=error,
+        article_url=article_url,
+    )
+
+
 async def _download(item: dict, cfg: Config) -> CompleteItem:
     """Phase-2 download of a single item, same session setup as run."""
     connector = aiohttp.TCPConnector(limit=1, ssl=False)
@@ -86,6 +146,31 @@ async def _download(item: dict, cfg: Config) -> CompleteItem:
         )
 
 
+def _write_self_post(item: dict, post: ResolvedItem, cfg: Config) -> CompleteItem:
+    filename = write_article_file(
+        cfg.output_dir,
+        item["item_id"],
+        item["title"],
+        item["article_url"],
+        item["comments_url"],
+        post.selftext or "",
+        "",
+        source=item["source"],
+        visited_at=item["visited_at"],
+        author=post.author,
+        published=post.published,
+        note=item["note"],
+    )
+    return _completion(
+        item["item_id"],
+        "done",
+        title=item["title"],
+        filename=filename,
+        article_url=item["article_url"],
+        is_selfpost=True,
+    )
+
+
 def save(
     cfg: Config,
     url: str,
@@ -94,28 +179,62 @@ def save(
     console: Console | None = None,
 ) -> SaveResult:
     """Claim, fetch, write and report one URL. Never raises for network,
-    queue or fetch failures — those come back as status "failed"."""
-    console = console or Console(stderr=True)
-    item_id = manual_item_id(url)
+    queue or fetch failures — those come back as status "failed".
 
-    claim_item = ClaimItem(
-        item_id=item_id,
-        source=MANUAL_SOURCE,
-        comments_url=url,
-        article_url=url,
-    )
+    A Hacker News thread saves its linked article, keyed by the article's
+    URL. The thread's own queue id (the one ``archivore run`` uses) is
+    claimed alongside it, so a later run doesn't fetch the article again.
+    """
+    console = console or Console(stderr=True)
+    target = _resolve_target(url, title)
+    hn_id = target.hn_id
+    item_id = manual_item_id(target.article_url)
+
+    claims = [
+        ClaimItem(
+            item_id=item_id,
+            source=MANUAL_SOURCE,
+            comments_url=target.article_url,
+            article_url=target.article_url,
+        )
+    ]
+    if hn_id:
+        claims.append(
+            ClaimItem(
+                item_id=hn_id,
+                source="hn",
+                comments_url=target.comments_url,
+                article_url=target.article_url,
+            )
+        )
     try:
-        results = queue_api.claim(cfg, [claim_item])
+        results = {r["item_id"]: r for r in queue_api.claim(cfg, claims)}
     except Exception as e:
         return SaveResult("failed", item_id, error=f"claim failed: {_error_text(e)}")
 
-    result = next((r for r in results if r["item_id"] == item_id), None)
+    result = results.get(item_id)
     if result is None:
         return SaveResult("failed", item_id, error="claim returned no result")
 
-    if not partition_claims([result], cfg.max_retries):
+    to_fetch = partition_claims(list(results.values()), cfg.max_retries)
+
+    def report(completion: CompleteItem | None, hn_error: str | None = None) -> None:
+        """Complete the article and, if this save holds it, the HN id: failed
+        when ``hn_error`` is given, else skipped as covered by the article."""
+        completions = [completion] if completion else []
+        if hn_id in to_fetch:
+            completions.append(
+                _completion(hn_id, "failed", hn_error)
+                if hn_error
+                else _completion(hn_id, "skipped", f"saved as {item_id}")
+            )
+        if completions:
+            queue_api.complete(cfg, completions)
+
+    if item_id not in to_fetch:
+        outcome = SaveResult("duplicate", item_id)
         if result["status"] == "failed":
-            return SaveResult(
+            outcome = SaveResult(
                 "failed",
                 item_id,
                 error=(
@@ -123,35 +242,72 @@ def save(
                     "for this URL"
                 ),
             )
-        # done/skipped, or pending (claimed by another machine, in progress)
+        elif hn_id and not target.self_post:
+            try:
+                outcome.filename = add_hn_discussion(
+                    cfg.output_dir, item_id, target.comments_url
+                )
+            except OSError as e:
+                outcome = SaveResult(
+                    "failed",
+                    item_id,
+                    error=f"adding discussion link failed: {_error_text(e)}",
+                )
+        # else done/skipped, or pending (claimed by another machine)
+        try:
+            report(None, hn_error=outcome.error)
+        except Exception as e:
+            return SaveResult(
+                "failed",
+                item_id,
+                filename=outcome.filename,
+                error=f"complete failed: {_error_text(e)}",
+            )
+        return outcome
+
+    if hn_id and results.get(hn_id, {}).get("status") == "done":
+        # `archivore run` already captured this thread's article
+        try:
+            report(_completion(item_id, "skipped", f"already saved as {hn_id}"))
+        except Exception as e:
+            return SaveResult(
+                "failed", item_id, error=f"complete failed: {_error_text(e)}"
+            )
         return SaveResult("duplicate", item_id)
 
     item = {
         "item_id": item_id,
         "source": MANUAL_SOURCE,
-        "title": title,
-        "article_url": url,
-        "comments_url": url,
+        "title": target.title,
+        "article_url": target.article_url,
+        "comments_url": target.comments_url,
         "visited_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "note": note,
     }
-    console.print(f"Fetching [cyan]{url}[/cyan]…")
+    console.print(f"Fetching [cyan]{target.article_url}[/cyan]…")
     try:
         cfg.output_dir.mkdir(parents=True, exist_ok=True)
-        completion = asyncio.run(_download(item, cfg))
+        if target.self_post:
+            completion = _write_self_post(item, target.self_post, cfg)
+        else:
+            completion = asyncio.run(_download(item, cfg))
     except Exception as e:
-        completion = CompleteItem(
-            item_id=item_id,
-            status="failed",
-            title=title,
+        completion = _completion(
+            item_id,
+            "failed",
+            _error_text(e),
+            title=target.title,
+            article_url=target.article_url,
             is_selfpost=False,
-            filename=None,
-            last_error=_error_text(e),
-            article_url=url,
         )
 
+    failed = completion["status"] == "failed"
     try:
-        queue_api.complete(cfg, [completion])
+        # a timeout's message is empty, so don't rely on last_error being set
+        report(
+            completion,
+            hn_error=(completion["last_error"] or "fetch failed") if failed else None,
+        )
     except Exception as e:
         return SaveResult(
             "failed",
@@ -160,7 +316,7 @@ def save(
             error=f"complete failed: {_error_text(e)}",
         )
 
-    if completion["status"] == "failed":
+    if failed:
         return SaveResult("failed", item_id, error=completion["last_error"])
     # "skipped" (e.g. HTTP 404, non-HTML) still writes a stub file holding the
     # URL and note, and the queue now marks it handled — report it as saved,
