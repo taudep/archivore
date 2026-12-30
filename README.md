@@ -90,6 +90,7 @@ archivore save URL [--title TEXT] [--note TEXT] [--json]
 
 - The queue `item_id` is `m_` + the first 16 hex chars of the SHA-1 of the normalized URL (lowercased scheme/host, no fragment, no `utm_*`/`fbclid`/`gclid`, no trailing slash), so trivially different links to the same page dedupe.
 - The article lands in `output_dir` like any other, with `via: manual`, `visited_at` and — if given — `note:` in its front matter. Without `--title`, the page's own title (or else the URL) is used.
+- A Hacker News thread (`news.ycombinator.com/item?id=N`) saves the article it links to, with the thread in `hackernews-discussion:`. If that article was already saved by hand, only the discussion link is added to the existing file (status `duplicate`, with `filename` set). Ask HN and other text posts save the post's text. A link to a single comment, or a failed HN lookup, saves the page as is.
 - It doesn't rewrite `index.md`, run `qmd embed` or move the last-run watermark; the next `archivore run` does those.
 - `--json` prints exactly one line on stdout — `{"status": "saved"|"duplicate"|"failed", "item_id": ..., "filename": ...|null, "error": ...|null}` — with any progress on stderr.
 - Exit codes: `0` saved or duplicate (already done/skipped, or in progress on another machine), `1` failed (network, fetch or queue error — safe to retry), `2` usage error. A page that answers with a permanent error (e.g. HTTP 404) or non-HTML content is still `saved`, as a stub holding the URL and note, with the reason in `error`.

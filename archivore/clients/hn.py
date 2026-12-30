@@ -1,11 +1,26 @@
 """Hacker News metadata via the Firebase API (no rate limits)."""
 
 from datetime import datetime, timezone
+from urllib.parse import parse_qs, urlsplit
 
 from archivore.clients.http import session
 from archivore.models import ResolvedItem
+from archivore.render import html_to_markdown
 
 API_URL = "https://hacker-news.firebaseio.com/v0/item/{item_id}.json"
+
+
+def thread_id(url: str) -> str | None:
+    """The item id of a news.ycombinator.com/item?id=N URL, else ``None``."""
+    parts = urlsplit(url)
+    if parts.hostname != "news.ycombinator.com" or parts.path != "/item":
+        return None
+    item_id = parse_qs(parts.query).get("id", [""])[0]
+    return item_id if item_id.isascii() and item_id.isdigit() else None
+
+
+def thread_url(item_id: str) -> str:
+    return f"https://news.ycombinator.com/item?id={item_id}"
 
 
 def resolve(item_id: str) -> ResolvedItem | None:
@@ -28,10 +43,10 @@ def resolve(item_id: str) -> ResolvedItem | None:
     if not title:
         return None
 
-    comments_url = f"https://news.ycombinator.com/item?id={item_id}"
+    comments_url = thread_url(item_id)
     url = data.get("url", "")
     if not url:
-        text = data.get("text", "")
+        text = html_to_markdown(data.get("text", "")).strip()
         note = text or "_Self-post — discussion is at the comments link above._"
         submitted_at = data.get("time")
         published = (

@@ -94,6 +94,9 @@ def render_frontmatter(
     if note:
         lines.append(f"note: {_yaml_multiline_str(note)}")
     discussion_key = _DISCUSSION_KEYS.get(source)
+    if source == MANUAL_SOURCE and comments_url != article_url:
+        # A manual save only has a separate thread when it came from HN
+        discussion_key = _DISCUSSION_KEYS["hn"]
     if discussion_key:
         lines.append(f"{discussion_key}: {comments_url}")
     lines.append("---")
@@ -111,7 +114,9 @@ def html_to_markdown(html_text: str) -> str:
 
 
 _FILENAME_UNSAFE_RE = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
-_FRONTMATTER_ID_RE = re.compile(r'^id: "(.*)"$', re.MULTILINE)
+# Quotes are optional: Obsidian drops them when properties are edited there.
+_FRONTMATTER_ID_RE = re.compile(r'^id: "?(.*?)"?$', re.MULTILINE)
+_FRONTMATTER_RE = re.compile(r"\A---\r?\n.*?^(?=---\r?$)", re.MULTILINE | re.DOTALL)
 
 
 def sanitize_title_for_filename(title: str) -> str:
@@ -149,6 +154,30 @@ def _file_belongs_to(path: Path, item_id: str) -> bool:
     text = path.read_text(encoding="utf-8", errors="replace")
     m = _FRONTMATTER_ID_RE.search(text)
     return m is not None and m.group(1) == item_id
+
+
+def add_hn_discussion(output_dir: Path, item_id: str, thread_url: str) -> str | None:
+    """Add ``hackernews-discussion`` to the already-saved article with front
+    matter id ``item_id``, leaving the rest of the file untouched. Returns
+    its filename, or ``None`` if there's no such file or it has the key."""
+    key = _DISCUSSION_KEYS["hn"]
+    for path in sorted(output_dir.glob("*.md")):
+        # bytes, not read_text: keep the file's own line endings
+        text = path.read_bytes().decode("utf-8", errors="surrogateescape")
+        front = _FRONTMATTER_RE.match(text)
+        if not front:
+            continue
+        m = _FRONTMATTER_ID_RE.search(front.group().replace("\r\n", "\n"))
+        if not m or m.group(1) != item_id:
+            continue
+        if re.search(rf"^{key}:", front.group(), re.MULTILINE):
+            return None
+        eol = "\r\n" if front.group().endswith("\r\n") else "\n"
+        end = front.end()
+        text = f"{text[:end]}{key}: {thread_url}{eol}{text[end:]}"
+        path.write_bytes(text.encode("utf-8", errors="surrogateescape"))
+        return path.name
+    return None
 
 
 def md_escape(text: str) -> str:
@@ -197,8 +226,8 @@ def write_article_file(
         "",
         f"- **Article:** [{article_url}]({article_url})",
     ]
-    # A manual save has no discussion thread — comments_url is the page itself
-    if source != MANUAL_SOURCE:
+    # Most manual saves have no thread — comments_url is the page itself
+    if source != MANUAL_SOURCE or comments_url != article_url:
         lines.append(f"- **Comments:** [{comments_url}]({comments_url})")
     lines.append("")
     if fetch_note:
