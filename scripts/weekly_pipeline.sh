@@ -14,7 +14,7 @@
 set -uo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TAUDE_XYZ_DIR="$HOME/dev/taude.xyz"
+TAUDE_XYZ_DIR="$HOME/dev/repos/taude.xyz"
 CLAUDE_BIN="$HOME/.local/bin/claude"
 UV_BIN="$(command -v uv || echo /opt/homebrew/bin/uv)"
 DRY_RUN=0

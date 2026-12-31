@@ -15,7 +15,7 @@
     <key>ProgramArguments</key>
     <array>
         <string>/bin/bash</string>
-        <string>/Users/taude/dev/python-test/scripts/weekly_pipeline.sh</string>
+        <string>/Users/taude/dev/repos/archivore/scripts/weekly_pipeline.sh</string>
     </array>
 
     <key>StartCalendarInterval</key>
